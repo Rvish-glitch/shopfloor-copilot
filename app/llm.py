@@ -1,34 +1,200 @@
 import os
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Tuple
 from dotenv import load_dotenv
-from app.rag import Chunk, SearchResult
+
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+
+from app.rag import SearchResult
 
 load_dotenv()
 
+
 class SynthesisEngine:
+    """
+    LangChain LCEL-based synthesis, query rewriting, and grounding engine.
+    Supports Google Gemini (via langchain-google-genai) and OpenAI (via langchain-openai).
+    """
+
     def __init__(self):
         self.gemini_key = os.getenv("GEMINI_API_KEY")
         self.openai_key = os.getenv("OPENAI_API_KEY")
         self.openai_base = os.getenv("OPENAI_BASE_URL")
-        self.preferred_models = [
+        self.preferred_gemini_models = [
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
-            "gemini-3.5-flash"
+            "gemini-3.5-flash",
         ]
 
+        self.answer_prompt = ChatPromptTemplate.from_messages(
+            [
+                (
+                    "system",
+                    "You are the BiztelAI Shop Floor Copilot for Kaveri Precision Components (Hosur Plant).\n"
+                    "Provide direct, accurate, and complete operational guidance for shop floor supervisors and "
+                    "technicians based STRICTLY on the document excerpts provided.\n\n"
+                    "RULES:\n"
+                    "1. Answer the question directly using ONLY facts from the provided excerpts.\n"
+                    "2. Put critical numbers, tolerances, torque specs, oil grades, alarm actions, and safety rules in **bold**.\n"
+                    "3. At the end of your answer, cite the exact Document ID, Revision, Section, and Page Number.\n"
+                    "4. If the provided excerpts do NOT contain sufficient information to answer the question, state:\n"
+                    "   \"Not found in documents. The provided plant SOPs and manuals do not contain information regarding this request.\"\n"
+                    "   Do NOT guess, assume, or fabricate.\n"
+                    "5. If an excerpt is superseded (e.g. Rev 03 superseded by Rev 04), prioritize the active revision unless historical comparison is explicitly requested.",
+                ),
+                (
+                    "human",
+                    "{history_block}CONTEXT EXCERPTS:\n{context}\n\nSUPERVISOR QUESTION:\n{question}\n\nANSWER:",
+                ),
+            ]
+        )
+
+        self.rewrite_prompt = ChatPromptTemplate.from_messages(
+            [
+                (
+                    "system",
+                    "You rewrite shop-floor manufacturing questions into clear search queries for CNC maintenance, "
+                    "incoming quality inspection (QC-SOP-014), and Lockout/Tagout (SAF-SOP-003) manuals. "
+                    "Expand shorthand codes or vague phrasing into concrete technical terms without changing intent. "
+                    "Return ONLY the rewritten search query in one short line.",
+                ),
+                (
+                    "human",
+                    "{history_block}Original query: {question}\nRewritten search query:",
+                ),
+            ]
+        )
+
+    def _build_gemini_llm(self, model_name: str, max_tokens: int = 1000):
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        return ChatGoogleGenerativeAI(
+            model=model_name,
+            google_api_key=self.gemini_key,
+            max_output_tokens=max_tokens,
+        )
+
+    def _build_openai_llm(self, max_tokens: int = 1000):
+        from langchain_openai import ChatOpenAI
+
+        kwargs: Dict[str, Any] = {
+            "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            "api_key": self.openai_key,
+            "temperature": 0.0,
+            "max_tokens": max_tokens,
+        }
+        if self.openai_base:
+            kwargs["base_url"] = self.openai_base
+        return ChatOpenAI(**kwargs)
+
+    @staticmethod
+    def format_context(search_results: List[SearchResult]) -> str:
+        blocks = []
+        for i, r in enumerate(search_results):
+            c = r.chunk
+            blocks.append(
+                f"--- [EXCERPT {i + 1}] Document: {c.doc_id} | Revision: {c.revision} | "
+                f"{c.section_number}: {c.section_title} | Page: {c.page_number} ---\n{c.content}"
+            )
+        return "\n\n".join(blocks)
+
+    @staticmethod
+    def build_citations_and_alert(search_results: List[SearchResult]):
+        top_chunk = search_results[0].chunk
+        revision_alert = None
+        if not top_chunk.is_active:
+            revision_alert = {
+                "type": "warning",
+                "message": (
+                    f"⚠️ **Attention**: This document ({top_chunk.doc_id} {top_chunk.revision}) is **SUPERSEDED** "
+                    f"by {top_chunk.superseded_by or 'a newer revision'}. Please consult the active revision for latest plant standards."
+                ),
+            }
+
+        citations = []
+        seen_chunks = set()
+        for res in search_results:
+            c = res.chunk
+            if c.chunk_id not in seen_chunks:
+                seen_chunks.add(c.chunk_id)
+                citations.append(
+                    {
+                        "doc_id": c.doc_id,
+                        "filename": c.filename,
+                        "revision": c.revision,
+                        "is_active": c.is_active,
+                        "effective_date": c.effective_date,
+                        "section_number": c.section_number,
+                        "section_title": c.section_title,
+                        "page_number": c.page_number,
+                        "excerpt": c.content[:350].strip() + ("..." if len(c.content) > 350 else ""),
+                        "score": round(res.score, 2),
+                    }
+                )
+        return citations, revision_alert
+
+    def _invoke_lcel(
+        self,
+        prompt: ChatPromptTemplate,
+        inputs: Dict[str, Any],
+        requested_provider: str = "auto",
+        max_tokens: int = 1000,
+    ) -> Tuple[str, str]:
+        """Runs a LangChain LCEL (prompt | llm | StrOutputParser) chain with provider fallback."""
+        parser = StrOutputParser()
+        req = (requested_provider or "auto").lower()
+
+        use_openai = (req == "openai" and self.openai_key) or (not self.gemini_key and self.openai_key)
+
+        if use_openai:
+            llm = self._build_openai_llm(max_tokens=max_tokens)
+            chain = prompt | llm | parser
+            raw = chain.invoke(inputs)
+            return str(raw).strip(), f"LangChain OpenAI ({os.getenv('OPENAI_MODEL', 'gpt-4o-mini')})"
+
+        if self.gemini_key:
+            last_error = None
+            for model_name in self.preferred_gemini_models:
+                try:
+                    llm = self._build_gemini_llm(model_name=model_name, max_tokens=max_tokens)
+                    chain = prompt | llm | parser
+                    raw = chain.invoke(inputs)
+                    text = str(raw).strip()
+                    if text:
+                        return text, f"LangChain Gemini ({model_name})"
+                except Exception as e:
+                    last_error = e
+                    continue
+            raise RuntimeError(f"All Gemini models failed. Last error: {last_error}")
+
+        raise RuntimeError("No LLM API key configured. Please set GEMINI_API_KEY or OPENAI_API_KEY in .env.")
+
+    def rewrite_query(self, query: str, history: str = "", requested_provider: str = "auto") -> str:
+        """Uses a fast LCEL chain to expand shorthand or ambiguous queries for retry retrieval."""
+        history_block = f"Conversation context:\n{history}\n\n" if history else ""
+        try:
+            rewritten, _ = self._invoke_lcel(
+                self.rewrite_prompt,
+                {"question": query, "history_block": history_block},
+                requested_provider=requested_provider,
+                max_tokens=80,
+            )
+            cleaned = rewritten.splitlines()[0].strip().strip('"').strip("'")
+            return cleaned if cleaned else query
+        except Exception:
+            return query
+
     def generate_answer(
-        self, 
-        query: str, 
-        search_results: List[SearchResult], 
+        self,
+        query: str,
+        search_results: List[SearchResult],
         found: bool,
-        requested_provider: str = "auto"
+        requested_provider: str = "auto",
+        history: str = "",
     ) -> Dict[str, Any]:
         """
-        Pure Universal RAG synthesis: Given ANY user question and retrieved chunks,
-        constructs a grounded context prompt and generates the response using the LLM.
-        Zero hardcoded query matching.
+        Generates a grounded answer via LangChain LCEL from retrieved search results.
         """
-        # If guardrail flagged out-of-scope or no chunks retrieved
         if not found or not search_results:
             return {
                 "answer": (
@@ -39,74 +205,34 @@ class SynthesisEngine:
                 ),
                 "found": False,
                 "confidence": 0.0,
-                "provider": "Universal Guardrail",
+                "provider": "LangGraph Guardrail",
                 "citations": [],
-                "revision_alert": None
+                "revision_alert": None,
             }
 
-        # Build revision freshness metadata (only show warning if document is superseded)
-        top_chunk = search_results[0].chunk
-        revision_alert = None
-        if not top_chunk.is_active:
-            revision_alert = {
-                "type": "warning",
-                "message": (
-                    f"⚠️ **Attention**: This document ({top_chunk.doc_id} {top_chunk.revision}) is **SUPERSEDED** "
-                    f"by {top_chunk.superseded_by or 'a newer revision'}. Please consult the active revision for latest plant standards."
-                )
-            }
+        citations, revision_alert = self.build_citations_and_alert(search_results)
+        context_str = self.format_context(search_results)
+        history_block = f"RECENT CONVERSATION:\n{history}\n\n" if history else ""
 
-        # Collect citations
-        citations = []
-        seen_chunks = set()
-        for res in search_results:
-            c = res.chunk
-            if c.chunk_id not in seen_chunks:
-                seen_chunks.add(c.chunk_id)
-                citations.append({
-                    "doc_id": c.doc_id,
-                    "filename": c.filename,
-                    "revision": c.revision,
-                    "is_active": c.is_active,
-                    "effective_date": c.effective_date,
-                    "section_number": c.section_number,
-                    "section_title": c.section_title,
-                    "page_number": c.page_number,
-                    "excerpt": c.content[:350].strip() + ("..." if len(c.content) > 350 else ""),
-                    "score": round(res.score, 2)
-                })
-
-        # Universal LLM generation
         try:
-            if self.gemini_key:
-                answer = self._call_gemini(query, search_results)
-                return {
-                    "answer": answer,
-                    "found": True,
-                    "confidence": 0.98,
-                    "provider": "Google Gemini (gemini-3.1-flash-lite)",
-                    "citations": citations,
-                    "revision_alert": revision_alert
-                }
-            elif self.openai_key:
-                answer = self._call_openai(query, search_results)
-                return {
-                    "answer": answer,
-                    "found": True,
-                    "confidence": 0.98,
-                    "provider": f"OpenAI ({os.getenv('OPENAI_MODEL', 'gpt-4o-mini')})",
-                    "citations": citations,
-                    "revision_alert": revision_alert
-                }
-            else:
-                return {
-                    "answer": "Error: No LLM API key configured. Please set GEMINI_API_KEY in .env.",
-                    "found": False,
-                    "confidence": 0.0,
-                    "provider": "Missing API Key",
-                    "citations": citations,
-                    "revision_alert": revision_alert
-                }
+            answer, used_provider = self._invoke_lcel(
+                self.answer_prompt,
+                {
+                    "context": context_str,
+                    "question": query,
+                    "history_block": history_block,
+                },
+                requested_provider=requested_provider,
+                max_tokens=1000,
+            )
+            return {
+                "answer": answer,
+                "found": True,
+                "confidence": 0.98,
+                "provider": used_provider,
+                "citations": citations,
+                "revision_alert": revision_alert,
+            }
         except Exception as e:
             return {
                 "answer": f"LLM Generation Error: {str(e)}",
@@ -114,93 +240,5 @@ class SynthesisEngine:
                 "confidence": 0.0,
                 "provider": "LLM Error",
                 "citations": citations,
-                "revision_alert": revision_alert
+                "revision_alert": revision_alert,
             }
-
-    def _call_gemini(self, query: str, results: List[SearchResult]) -> str:
-        from google import genai
-        from google.genai import types
-        client = genai.Client(api_key=self.gemini_key)
-
-        context_blocks = []
-        for i, r in enumerate(results):
-            c = r.chunk
-            context_blocks.append(
-                f"--- [EXCERPT {i+1}] Document: {c.doc_id} | Revision: {c.revision} | {c.section_number}: {c.section_title} | Page: {c.page_number} ---\n"
-                f"{c.content}"
-            )
-        context_str = "\n\n".join(context_blocks)
-
-        prompt = f"""You are the BiztelAI Shop Floor Copilot for Kaveri Precision Components (Hosur Plant).
-Your job is to provide direct, accurate, and complete operational guidance for shop floor supervisors and technicians based STRICTLY on the document excerpts provided below.
-
-INSTRUCTIONS:
-1. Answer the question directly using ONLY facts from the provided excerpts.
-2. Clearly state all key values, numbers, units, tolerances, torque specs, alarm actions, and safety rules in **bold**.
-3. At the end of your answer, provide the exact Document ID, Revision, Section, and Page Number as a citation.
-4. If the provided excerpts do NOT contain the information needed to answer the question, state:
-   "Not found in documents. The provided plant SOPs and manuals do not contain information regarding this request."
-   Do NOT guess, assume, or fabricate.
-5. If an excerpt indicates it is superseded (e.g. Rev 03 superseded by Rev 04), ensure your answer reflects the active revision.
-
-CONTEXT EXCERPTS:
-{context_str}
-
-SUPERVISOR QUESTION:
-{query}
-
-ANSWER:"""
-
-        config = types.GenerateContentConfig(
-            max_output_tokens=1000,
-            temperature=0.0
-        )
-
-        last_error = None
-        for model_name in self.preferred_models:
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config=config
-                )
-                if response and response.text:
-                    return response.text.strip()
-            except Exception as e:
-                last_error = e
-                continue
-
-        raise RuntimeError(f"All Gemini models failed. Last error: {last_error}")
-
-    def _call_openai(self, query: str, results: List[SearchResult]) -> str:
-        from openai import OpenAI
-        client = OpenAI(api_key=self.openai_key, base_url=self.openai_base)
-
-        context_blocks = []
-        for i, r in enumerate(results):
-            c = r.chunk
-            context_blocks.append(
-                f"[Source {i+1}]: {c.doc_id} {c.revision} (Page {c.page_number}, {c.section_number}: {c.section_title})\n{c.content}"
-            )
-        context_str = "\n\n---\n\n".join(context_blocks)
-
-        system_prompt = (
-            "You are BiztelAI Shop Floor Copilot for Kaveri Precision Components (Hosur Plant).\n"
-            "Answer the supervisor's question accurately and concisely using ONLY the provided document excerpts.\n"
-            "Highlight key numbers, tolerances, parameters, alarms, and procedures in bold.\n"
-            "Cite the exact document number, revision, section, and page number in your answer.\n"
-            "If the answer is NOT present in the excerpts, state: 'Not found in documents.'"
-        )
-
-        user_content = f"CONTEXT EXCERPTS:\n{context_str}\n\nQUESTION: {query}"
-        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content}
-            ],
-            temperature=0.1
-        )
-        return response.choices[0].message.content.strip()

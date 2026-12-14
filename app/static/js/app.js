@@ -12,6 +12,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const answerBody = document.getElementById("answerBody");
     const citationsSection = document.getElementById("citationsSection");
     const citationsList = document.getElementById("citationsList");
+    const sessionThreadId = "session-" + Math.random().toString(36).slice(2, 10);
 
     queryForm.addEventListener("submit", (e) => {
         e.preventDefault();
@@ -28,7 +29,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const res = await fetch("/api/query", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ question, provider: "auto" })
+                body: JSON.stringify({ question, provider: "auto", thread_id: sessionThreadId })
             });
 
             const data = await res.json();

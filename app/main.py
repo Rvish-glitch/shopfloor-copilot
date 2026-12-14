@@ -10,23 +10,25 @@ from dotenv import load_dotenv
 
 from app.rag import RAGStore
 from app.llm import SynthesisEngine
+from app.graph import ShopFloorCopilotGraph
 
 load_dotenv()
 
 app = FastAPI(
     title="BiztelAI Shop Floor Copilot",
-    description="Intelligent SOP & Maintenance Copilot for Manufacturing Supervisors",
-    version="1.0.0"
+    description="LangGraph Corrective RAG SOP & Maintenance Copilot for Manufacturing Supervisors",
+    version="2.0.0"
 )
 
 # Static and Templates
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-# Initialize RAG Store & LLM Engine
-rag_store = RAGStore(data_dir="data")
+# Initialize Hybrid Vector Store (ChromaDB + BM25), LCEL Engine, and LangGraph Orchestrator
+rag_store = RAGStore(data_dir="data", persist_dir="chroma_db")
 rag_store.load_and_index()
 llm_engine = SynthesisEngine()
+copilot_graph = ShopFloorCopilotGraph(rag_store=rag_store, llm_engine=llm_engine)
 
 def get_local_ip():
     """Finds the local network IP for Wi-Fi access."""
@@ -42,6 +44,7 @@ def get_local_ip():
 class QueryRequest(BaseModel):
     question: str
     provider: Optional[str] = "auto"
+    thread_id: Optional[str] = "default"
 
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
@@ -78,14 +81,23 @@ async def api_query(req: QueryRequest):
     if not req.question or not req.question.strip():
         return JSONResponse(status_code=400, content={"error": "Question cannot be empty."})
 
-    results, found = rag_store.search(req.question.strip(), top_k=5)
-    response_data = llm_engine.generate_answer(
-        query=req.question.strip(),
-        search_results=results,
-        found=found,
-        requested_provider=req.provider or "auto"
+    response_data = copilot_graph.invoke(
+        question=req.question.strip(),
+        provider=req.provider or "auto",
+        thread_id=req.thread_id or "default",
     )
     return JSONResponse(content=response_data)
+
+
+@app.post("/api/reindex")
+async def api_reindex():
+    rag_store.load_and_index(force=True)
+    return {
+        "status": "reindexed",
+        "indexed_documents": len(rag_store.documents),
+        "indexed_chunks": len(rag_store.chunks),
+        "embedding_provider": rag_store.embedding_provider,
+    }
 
 @app.get("/api/documents")
 async def api_documents():
@@ -163,10 +175,20 @@ async def api_sample_questions():
 
 @app.get("/health")
 async def health():
+    chroma_count = 0
+    if rag_store.vectorstore is not None:
+        try:
+            chroma_count = rag_store.vectorstore._collection.count()
+        except Exception:
+            chroma_count = 0
     return {
         "status": "healthy",
+        "orchestrator": "langgraph",
+        "vector_store": "chromadb" if rag_store.vectorstore is not None else "bm25_only",
+        "embedding_provider": rag_store.embedding_provider,
         "indexed_documents": len(rag_store.documents),
         "indexed_chunks": len(rag_store.chunks),
+        "vector_chunks": chroma_count,
         "local_ip": get_local_ip()
     }
 

@@ -2,7 +2,7 @@
 
 An intelligent, grounded SOP and Maintenance Copilot designed for manufacturing supervisors and technicians at **Kaveri Precision Components Pvt. Ltd. (Hosur Plant)**.
 
-Built with **FastAPI**, **BM25 Hybrid Retrieval**, **Section-Aware Semantic Chunking**, and an **Active-Revision Freshness Engine**.
+Built with **FastAPI**, **LangGraph (Corrective RAG)**, **LangChain (LCEL)**, **ChromaDB + BM25 Hybrid Retrieval**, and an **Active-Revision Freshness Engine**.
 
 ---
 
@@ -47,18 +47,17 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8505
 
 ## 🎯 Key Capabilities & Architecture
 
-1. **Clean, Focused Shop Floor UX**: Streamlined input box and instant answer card with zero clutter, designed for fast lookups on mobile or tablet devices.
-2. **Revision-Aware Freshness Engine (Our Improvement)**:
-   - Automatically detects superseding relationships (`QC-SOP-014 Rev 04` supersedes `Rev 03`).
-   - Prioritizes the active release with a `+25%` relevance boost and penalizes obsolete revisions.
-   - Surfaces a visible status banner confirming active release validity or warning if an older procedure is referenced.
-3. **Zero-Hallucination Guardrail**:
-   - Queries outside the scope of plant SOPs (e.g., cutting feeds/speeds) return a clear refusal state: *"Not found in documents."*
-4. **Hands-Free Voice Input**:
-   - Built-in microphone button (via Web Speech API) allowing supervisors wearing gloves or with dirty hands to speak queries naturally.
-5. **Multi-Provider LLM Integration**:
-   - Built-in **Shop-Floor Deterministic Extractor** (zero external API keys required, works 100% offline).
-   - Optional hosted LLM support for OpenAI (`gpt-4o-mini`), Google Gemini (`gemini-2.5-flash`), or local Ollama via `.env`.
+1. **Clean, Focused Shop Floor UX**: Streamlined input box and instant answer card with zero clutter, designed for fast lookups on mobile or tablet devices with session-based multi-turn memory (`thread_id`).
+2. **LangGraph Corrective RAG Orchestrator**:
+   - Stateful `StateGraph` across `normalize_and_route` → `hybrid_retrieve` → `grade_documents` → conditional `rewrite_query` → `generate_answer` → `verify_grounding` (with `MemorySaver` checkpointer and `graph_path` execution tracing).
+3. **Hybrid Vector DB Retrieval (ChromaDB + BM25)**:
+   - Persists Gemini embeddings (`models/gemini-embedding-001`) in `./chroma_db/` with manifest caching and fuses dense semantic hits with LangChain `BM25Retriever` via Reciprocal Rank Fusion (RRF).
+4. **Revision-Aware Freshness Engine**:
+   - Automatically detects superseding relationships (`QC-SOP-014 Rev 04` supersedes `Rev 03`), filters out superseded documents at the vector metadata layer by default, and flags historical references.
+5. **Zero-Hallucination Guardrail**:
+   - Out-of-scope queries and ungrounded responses trigger a safe refusal: *"Not found in documents."*
+6. **Hands-Free Voice Input & LangChain LCEL Providers**:
+   - Built-in microphone button (Web Speech API) and LangChain LCEL chains (`ChatGoogleGenerativeAI` with automatic fallback + `ChatOpenAI` support via `.env`).
 
 ---
 
@@ -95,7 +94,7 @@ The repository includes a comprehensive `pytest` test suite verifying all docume
 python -m pytest tests/ -v
 ```
 
-All 11 unit and integration tests pass with 100% reliability.
+All 20 unit, LangGraph state-transition, and FastAPI integration tests pass.
 
 ---
 
@@ -117,12 +116,13 @@ Access at `http://localhost:8000`.
 biztel/
 ├── app/
 │   ├── __init__.py
-│   ├── main.py              # FastAPI endpoints, CORS, network IP detection
-│   ├── rag.py               # Document parser, cross-page chunker, BM25 search
-│   ├── llm.py               # Grounded synthesizer (Deterministic fallback + OpenAI/Gemini)
+│   ├── main.py              # FastAPI endpoints (/api/query, /api/documents, /api/reindex, /health)
+│   ├── graph.py             # LangGraph Corrective RAG StateGraph + MemorySaver checkpointer
+│   ├── rag.py               # PyPDFLoader, cross-page chunker, ChromaDB + BM25 hybrid retrieval
+│   ├── llm.py               # LangChain LCEL chains (ChatGoogleGenerativeAI / ChatOpenAI)
 │   ├── static/
 │   │   ├── css/style.css    # Clean, high-contrast, responsive shop-floor styling
-│   │   └── js/app.js        # Minimal client logic, speech-to-text, citations
+│   │   └── js/app.js        # Minimal client logic, session thread_id, speech-to-text, citations
 │   └── templates/
 │       └── index.html       # Clean entry box & answer UI
 ├── data/                    # Plant SOPs and manuals (PDFs)
@@ -132,7 +132,7 @@ biztel/
 │   ├── SAF-SOP-003_Lockout_Tagout_Procedure.pdf
 │   └── Sample_Questions.pdf
 ├── tests/
-│   ├── test_rag.py          # 11 automated test cases for queries & guardrails
+│   ├── test_rag.py          # Automated tests for ChromaDB, LangGraph flows, and guardrails
 │   └── test_api.py          # FastAPI endpoint integration tests
 ├── Dockerfile               # Production Docker container
 ├── docker-compose.yml       # One-command compose setup
