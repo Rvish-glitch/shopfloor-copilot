@@ -50,7 +50,8 @@ def test_sample_q3_lockout(setup_copilot):
     q = "Who is allowed to remove a lockout lock from a machine?"
     out = graph.invoke(q, thread_id="rag-q3")
     assert out["found"] is True
-    assert "own lock" in out["answer"].lower()
+    plain = out["answer"].lower().replace("*", "")
+    assert "own lock" in plain
     assert out["citations"][0]["doc_id"] == "SAF-SOP-003"
 
 
@@ -129,6 +130,23 @@ def test_multiturn_thread_memory(setup_copilot):
     second = graph.invoke("who holds the key for that?", thread_id=tid)
     assert second["found"] is True
     assert "Shift QC Supervisor" in second["answer"]
+
+
+def test_multiturn_chained_range_followup(setup_copilot):
+    _, _, graph = setup_copilot
+    tid = "rag-multiturn-coolant"
+    t1 = graph.invoke("coolant concentration ?", thread_id=tid)
+    assert t1["found"] is True
+    assert "6 - 8 %" in t1["answer"]
+    assert all(c["doc_id"] == "MNT-MAN-CNC-02" for c in t1["citations"])
+
+    t2 = graph.invoke("what it is?", thread_id=tid)
+    assert t2["found"] is True
+    assert "6 - 8 %" in t2["answer"]
+
+    t3 = graph.invoke("im asking what is its highest percentage it can go?", thread_id=tid)
+    assert t3["found"] is True
+    assert "8 %" in t3["answer"]
 
 
 def test_superseded_revision_explicit_query(setup_copilot):

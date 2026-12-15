@@ -53,6 +53,12 @@ async def favicon():
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     local_ip = get_local_ip()
+    css_path = os.path.join("app", "static", "css", "style.css")
+    inline_css = ""
+    if os.path.exists(css_path):
+        with open(css_path, "r", encoding="utf-8") as f:
+            inline_css = f.read()
+
     docs = [
         {
             "doc_id": m.doc_id,
@@ -72,7 +78,8 @@ async def index(request: Request):
         context={
             "documents": docs,
             "local_ip": local_ip,
-            "port": int(os.getenv("PORT", 8505))
+            "port": int(os.getenv("PORT", 8505)),
+            "inline_css": inline_css,
         }
     )
 

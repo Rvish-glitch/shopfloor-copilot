@@ -184,13 +184,31 @@ class ShopFloorCopilotGraph:
             re.search(r"\brev\s*0?3\b", normalized, flags=re.IGNORECASE)
         )
 
-        # If this is a short pronoun follow-up and we have prior turns, attach prior topic context
+        # Resolve multi-turn follow-ups across prior turns when pronouns/implicit references are used
         prior_msgs = state.get("messages", [])[:-1]
-        if prior_msgs and len(normalized.split()) <= 6:
-            if any(p in normalized.lower() for p in ["that", "it", "same", "what about", "who holds", "rev 03"]):
-                last_human = next((m.content for m in reversed(prior_msgs) if isinstance(m, HumanMessage)), None)
-                if last_human and str(last_human).lower() not in normalized.lower():
-                    normalized = f"{normalized} (context: {last_human})"
+        if prior_msgs and len(normalized.split()) <= 16:
+            has_explicit_entity = bool(
+                re.search(
+                    r"\b(al-\d+|bh-\d+|tx-\d+|coolant|lockout|loto|spindle|chuck|bearing|quarantine|sampling)\b",
+                    normalized.lower(),
+                )
+            )
+            is_followup = bool(
+                re.search(
+                    r"\b(it|its|that|this|they|them|those|same|highest|lowest|maximum|minimum|max|min|rev\s*0?3)\b|what about|who holds",
+                    normalized.lower(),
+                )
+            )
+            if is_followup and not has_explicit_entity:
+                # Collect up to last 2 substantive human turns + latest AI reply summary for full context
+                prior_humans = [
+                    str(m.content).strip()
+                    for m in prior_msgs
+                    if isinstance(m, HumanMessage) and str(m.content).strip()
+                ]
+                recent_topics = " | ".join(prior_humans[-2:])
+                if recent_topics and recent_topics.lower() not in normalized.lower():
+                    normalized = f"{normalized} (topic context: {recent_topics})"
 
         out_of_scope = self.rag_store.is_out_of_scope(normalized)
         path = list(state.get("graph_path", [])) + ["normalize_and_route"]

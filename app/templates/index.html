@@ -3,62 +3,120 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>BiztelAI | Shop Floor Copilot</title>
+    <title>Shop Floor Copilot</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/style.css?v=6">
+    {% if inline_css %}
+    <style>{{ inline_css | safe }}</style>
+    {% endif %}
 </head>
 <body>
-    <div class="simple-container">
-        <!-- Minimal Header -->
-        <header class="simple-header">
-            <div class="brand-title">Biztel<strong>AI</strong> <span class="tag">Shop Floor Copilot</span></div>
+    <div class="app-shell">
+        <!-- Crisp Minimal Header -->
+        <header class="top-bar">
+            <div class="brand-group">
+                <div class="brand-mark" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                        <path d="M2 17l10 5 10-5"></path>
+                        <path d="M2 12l10 5 10-5"></path>
+                    </svg>
+                </div>
+                <div class="brand-text">
+                    <div class="brand-title-row">
+                        <span class="brand-name">Shop Floor Copilot</span>
+                        <span class="status-pill"><span class="status-dot"></span>Ready</span>
+                    </div>
+                    <span class="brand-sub">Grounded SOP Assistant</span>
+                </div>
+            </div>
+
+            <button type="button" id="newChatBtn" class="new-chat-btn" title="Start a fresh conversation thread">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 5v14"></path>
+                    <path d="M5 12h14"></path>
+                </svg>
+                <span>New Chat</span>
+            </button>
         </header>
 
-        <!-- Main Query Entry Box -->
-        <main class="query-section">
-            <form id="queryForm" class="simple-form" onsubmit="return false;">
-                <div class="input-group">
-                    <input 
-                        type="text" 
-                        id="questionInput" 
-                        placeholder="Ask a question (e.g. AL-104 alarm, coolant concentration, bearing tolerance)..."
+        <!-- Scrollable Multi-Turn Conversation Feed -->
+        <main id="chatContainer" class="chat-container">
+            <div id="emptyState" class="empty-state">
+                <div class="empty-icon">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                </div>
+                <h1>How can I help on the shop floor?</h1>
+                <p>Ask about CNC alarms, preventive maintenance, inspection tolerances, or LOTO safety procedures. Follow-up questions stay in context.</p>
+                <div class="capability-row">
+                    <span class="capability-tag">Cited SOPs</span>
+                    <span class="capability-tag">Active-Revision Safe</span>
+                    <span class="capability-tag">Multi-Turn Memory</span>
+                </div>
+
+                <div class="starter-grid">
+                    <button type="button" class="starter-card" data-q="What is the recommended coolant concentration for the TX-200 CNC turning centre?">
+                        <span class="starter-label">CNC Maintenance</span>
+                        <span class="starter-text">Recommended coolant concentration for the TX-200?</span>
+                    </button>
+                    <button type="button" class="starter-card" data-q="The machine is showing alarm AL-104. What does it mean and what should the operator do?">
+                        <span class="starter-label">Alarm Troubleshooting</span>
+                        <span class="starter-text">What does alarm AL-104 mean and what should the operator do?</span>
+                    </button>
+                    <button type="button" class="starter-card" data-q="Who is allowed to remove a lockout lock from a machine?">
+                        <span class="starter-label">Safety (LOTO)</span>
+                        <span class="starter-text">Who is allowed to remove a lockout lock from a machine?</span>
+                    </button>
+                    <button type="button" class="starter-card" data-q="What is the outer diameter tolerance for the BH-220 bearing housing?">
+                        <span class="starter-label">Quality Inspection</span>
+                        <span class="starter-text">Outer diameter tolerance for the BH-220 bearing housing?</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="chatFeed" class="chat-feed hidden" aria-live="polite"></div>
+        </main>
+
+        <!-- Sticky Bottom Composer -->
+        <footer class="composer-dock">
+            <form id="queryForm" class="composer-form" onsubmit="return false;">
+                <div class="composer-box">
+                    <textarea
+                        id="questionInput"
+                        rows="1"
+                        placeholder="Ask a question or follow up..."
                         autocomplete="off"
                         autofocus
-                    >
-                    <button type="button" id="voiceBtn" class="mic-btn" title="Voice Search">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
-                    </button>
-                    <button type="submit" id="submitBtn" class="submit-btn">Ask</button>
+                    ></textarea>
+                    <div class="composer-actions">
+                        <button type="button" id="voiceBtn" class="icon-action-btn" title="Voice Input">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                                <line x1="12" y1="19" x2="12" y2="23"></line>
+                                <line x1="8" y1="23" x2="16" y2="23"></line>
+                            </svg>
+                        </button>
+                        <button type="submit" id="submitBtn" class="send-btn" title="Send">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="22" y1="2" x2="11" y2="13"></line>
+                                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="composer-footer-row">
+                    <span class="composer-hint">Press Enter to send &bull; Shift + Enter for new line</span>
+                    <span id="voiceStatus" class="voice-status hidden">Listening... speak your question</span>
                 </div>
             </form>
-
-            <!-- Loading Spinner -->
-            <div id="loadingBox" class="loading-box hidden">
-                <div class="spinner"></div>
-                <span>Checking documents...</span>
-            </div>
-
-            <!-- Answer Result Section -->
-            <div id="resultCard" class="result-card hidden">
-                <!-- Revision Freshness Badge -->
-                <div id="revisionAlertBanner" class="alert-banner hidden"></div>
-
-                <!-- Answer Body -->
-                <div class="answer-container">
-                    <div id="answerBody" class="answer-body"></div>
-                </div>
-
-                <!-- Source Citation -->
-                <div id="citationsSection" class="citations-container hidden">
-                    <div class="citation-label">Source Document:</div>
-                    <div id="citationsList" class="citation-items"></div>
-                </div>
-            </div>
-        </main>
+        </footer>
     </div>
 
-    <script src="/static/js/app.js"></script>
+    <script src="/static/js/app.js?v=6"></script>
 </body>
 </html>

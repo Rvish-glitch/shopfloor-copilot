@@ -9,17 +9,17 @@ Built with **FastAPI**, **LangGraph (Corrective RAG)**, **LangChain (LCEL)**, **
 ## 🚀 Quickstart
 
 ### 1. Prerequisites
-* Python 3.10+ (tested on Python 3.12)
+* [uv](https://docs.astral.sh/uv/) (recommended) or Python 3.11–3.13 (tested on Python 3.12)
 * Google Chrome, Safari, or any modern web browser
 
-### 2. Installation & Configuration
+### 2. Installation & Configuration (with `uv`)
 ```bash
 # Clone the repository
 git clone https://github.com/Rvish-glitch/shopfloor-copilot.git
 cd shopfloor-copilot
 
-# Install dependencies
-pip install -r requirements.txt
+# Create .venv and install locked dependencies
+uv sync
 
 # Configure environment variables
 # Copy .env.example to .env and add your free Gemini API key (or OpenAI key)
@@ -37,8 +37,10 @@ PORT=8505
 To make the application accessible both on your laptop and from any phone/tablet on the same Wi-Fi network:
 
 ```bash
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8505
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8505
 ```
+
+*(Fallback without `uv`: `pip install -r requirements.txt` and `python -m uvicorn app.main:app --host 0.0.0.0 --port 8505`)*
 
 * **Laptop Browser**: Open [http://localhost:8505](http://localhost:8505)
 * **Phone / Tablet**: Open `http://<YOUR_LOCAL_IP>:8505` (e.g. `http://10.194.167.218:8505`)
@@ -91,7 +93,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8505
 The repository includes a comprehensive `pytest` test suite verifying all document extractions, entity matching, revision priority, and out-of-scope guardrails:
 
 ```bash
-python -m pytest tests/ -v
+uv run pytest tests/ -v
 ```
 
 All 20 unit, LangGraph state-transition, and FastAPI integration tests pass.
@@ -134,9 +136,12 @@ biztel/
 ├── tests/
 │   ├── test_rag.py          # Automated tests for ChromaDB, LangGraph flows, and guardrails
 │   └── test_api.py          # FastAPI endpoint integration tests
-├── Dockerfile               # Production Docker container
+├── Dockerfile               # Production Docker container (uv-powered)
 ├── docker-compose.yml       # One-command compose setup
-├── requirements.txt         # Dependencies
+├── pyproject.toml           # Project & uv dependency configuration
+├── uv.lock                  # Locked reproducible dependency graph
+├── .python-version          # Pinned Python 3.12 runtime
+├── requirements.txt         # Pip-compatible dependency export
 ├── THINKING.md              # Comprehensive strategic & technical write-up
 └── README.md                # Project documentation & answer key
 ```

@@ -208,33 +208,38 @@ class RAGStore:
                     cached_ok = False
 
             if not cached_ok:
-                # Fresh index rebuild in ChromaDB
-                temp_store = Chroma(
-                    collection_name=self.collection_name,
-                    persist_directory=self.persist_dir,
-                    embedding_function=embeddings,
-                )
+                # Fresh index rebuild in ChromaDB (graceful fallback to BM25 if embedding API unavailable)
                 try:
-                    existing_ids = temp_store.get().get("ids", [])
-                    if existing_ids:
-                        temp_store.delete(ids=existing_ids)
-                except Exception:
-                    pass
-
-                ids = [d.metadata["chunk_id"] for d in self.lc_docs]
-                temp_store.add_documents(documents=self.lc_docs, ids=ids)
-                self.vectorstore = temp_store
-
-                with open(manifest_path, "w", encoding="utf-8") as f:
-                    json.dump(
-                        {
-                            "hash": manifest_hash,
-                            "count": len(self.lc_docs),
-                            "provider": self.embedding_provider,
-                        },
-                        f,
-                        indent=2,
+                    temp_store = Chroma(
+                        collection_name=self.collection_name,
+                        persist_directory=self.persist_dir,
+                        embedding_function=embeddings,
                     )
+                    try:
+                        existing_ids = temp_store.get().get("ids", [])
+                        if existing_ids:
+                            temp_store.delete(ids=existing_ids)
+                    except Exception:
+                        pass
+
+                    ids = [d.metadata["chunk_id"] for d in self.lc_docs]
+                    temp_store.add_documents(documents=self.lc_docs, ids=ids)
+                    self.vectorstore = temp_store
+
+                    with open(manifest_path, "w", encoding="utf-8") as f:
+                        json.dump(
+                            {
+                                "hash": manifest_hash,
+                                "count": len(self.lc_docs),
+                                "provider": self.embedding_provider,
+                            },
+                            f,
+                            indent=2,
+                        )
+                except Exception as exc:
+                    print(f"[WARN] ChromaDB embedding failed ({exc}); continuing with BM25 retrieval.")
+                    self.vectorstore = None
+                    self.embedding_provider = "bm25_fallback"
 
         self.indexed = True
 
@@ -338,8 +343,16 @@ class RAGStore:
                     break
             return page
 
-        section_pattern = re.compile(r"(?:\n|\A)(?:(\d+)\.\s+([A-Z][^\n]{3,60}))")
-        matches = list(section_pattern.finditer(full_doc))
+        section_pattern = re.compile(r"(?:\n|\A)(\d+)\. ([A-Z][^\n]{2,75})")
+        all_candidates = list(section_pattern.finditer(full_doc))
+        matches = []
+        expected_sec = 0
+        for m in all_candidates:
+            sec_i = int(m.group(1))
+            title_cand = m.group(2).strip()
+            if sec_i == expected_sec + 1 and not title_cand.endswith("."):
+                matches.append(m)
+                expected_sec = sec_i
 
         if not matches:
             content = full_doc.strip()

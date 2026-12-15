@@ -18,8 +18,8 @@ def test_health_endpoint():
 def test_index_page():
     response = client.get("/")
     assert response.status_code == 200
-    assert "BiztelAI" in response.text
     assert "Shop Floor Copilot" in response.text
+    assert "Grounded SOP Assistant" in response.text
     assert "questionInput" in response.text
 
 

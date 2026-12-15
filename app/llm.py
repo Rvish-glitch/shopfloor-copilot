@@ -40,7 +40,8 @@ class SynthesisEngine:
                     "4. If the provided excerpts do NOT contain sufficient information to answer the question, state:\n"
                     "   \"Not found in documents. The provided plant SOPs and manuals do not contain information regarding this request.\"\n"
                     "   Do NOT guess, assume, or fabricate.\n"
-                    "5. If an excerpt is superseded (e.g. Rev 03 superseded by Rev 04), prioritize the active revision unless historical comparison is explicitly requested.",
+                    "5. If an excerpt is superseded (e.g. Rev 03 superseded by Rev 04), prioritize the active revision unless historical comparison is explicitly requested.\n"
+                    "6. When a document specifies a normal operating range (e.g. **6 - 8 %**) or tolerance and the user asks for the highest, maximum, lowest, or minimum value, state that bound directly from the range (and note if no separate limit outside that range is specified).",
                 ),
                 (
                     "human",
@@ -99,8 +100,9 @@ class SynthesisEngine:
         return "\n\n".join(blocks)
 
     @staticmethod
-    def build_citations_and_alert(search_results: List[SearchResult]):
+    def build_citations_and_alert(search_results: List[SearchResult], answer_text: str = ""):
         top_chunk = search_results[0].chunk
+        top_score = search_results[0].score if search_results else 0.0
         revision_alert = None
         if not top_chunk.is_active:
             revision_alert = {
@@ -111,26 +113,38 @@ class SynthesisEngine:
                 ),
             }
 
+        # Prefer citations from document IDs actually referenced in the answer, or top-scoring chunks
+        answer_upper = (answer_text or "").upper()
+        cited_doc_ids = {r.chunk.doc_id for r in search_results if r.chunk.doc_id.upper() in answer_upper}
+
         citations = []
         seen_chunks = set()
         for res in search_results:
             c = res.chunk
-            if c.chunk_id not in seen_chunks:
-                seen_chunks.add(c.chunk_id)
-                citations.append(
-                    {
-                        "doc_id": c.doc_id,
-                        "filename": c.filename,
-                        "revision": c.revision,
-                        "is_active": c.is_active,
-                        "effective_date": c.effective_date,
-                        "section_number": c.section_number,
-                        "section_title": c.section_title,
-                        "page_number": c.page_number,
-                        "excerpt": c.content[:350].strip() + ("..." if len(c.content) > 350 else ""),
-                        "score": round(res.score, 2),
-                    }
-                )
+            if c.chunk_id in seen_chunks:
+                continue
+            if cited_doc_ids and c.doc_id not in cited_doc_ids:
+                continue
+            if not cited_doc_ids and top_score > 0 and res.score < top_score * 0.45:
+                continue
+
+            seen_chunks.add(c.chunk_id)
+            citations.append(
+                {
+                    "doc_id": c.doc_id,
+                    "filename": c.filename,
+                    "revision": c.revision,
+                    "is_active": c.is_active,
+                    "effective_date": c.effective_date,
+                    "section_number": c.section_number,
+                    "section_title": c.section_title,
+                    "page_number": c.page_number,
+                    "excerpt": c.content[:350].strip() + ("..." if len(c.content) > 350 else ""),
+                    "score": round(res.score, 2),
+                }
+            )
+            if len(citations) >= 3:
+                break
         return citations, revision_alert
 
     def _invoke_lcel(
@@ -225,6 +239,7 @@ class SynthesisEngine:
                 requested_provider=requested_provider,
                 max_tokens=1000,
             )
+            citations, revision_alert = self.build_citations_and_alert(search_results, answer_text=answer)
             return {
                 "answer": answer,
                 "found": True,
