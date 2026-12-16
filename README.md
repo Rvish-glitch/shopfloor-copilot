@@ -1,4 +1,4 @@
-# BiztelAI Shop Floor Copilot
+# ShopFloor Copilot
 
 An intelligent, grounded SOP and Maintenance Copilot designed for manufacturing supervisors and technicians at **Kaveri Precision Components Pvt. Ltd. (Hosur Plant)**.
 
@@ -6,7 +6,7 @@ Built with **FastAPI**, **LangGraph (Corrective RAG)**, **LangChain (LCEL)**, **
 
 ---
 
-## 🚀 Quickstart
+## Quickstart
 
 ### 1. Prerequisites
 * [uv](https://docs.astral.sh/uv/) (recommended) or Python 3.11–3.13 (tested on Python 3.12)
@@ -40,32 +40,32 @@ To make the application accessible both on your laptop and from any phone/tablet
 uv run uvicorn app.main:app --host 0.0.0.0 --port 8505
 ```
 
-*(Fallback without `uv`: `pip install -r requirements.txt` and `python -m uvicorn app.main:app --host 0.0.0.0 --port 8505`)*
+*(On Windows, you can also double-click `run_server.bat`. Fallback without `uv`: `pip install -r requirements.txt` and `python -m uvicorn app.main:app --host 0.0.0.0 --port 8505`)*
 
 * **Laptop Browser**: Open [http://localhost:8505](http://localhost:8505)
-* **Phone / Tablet**: Open `http://<YOUR_LOCAL_IP>:8505` (e.g. `http://10.194.167.218:8505`)
+* **Phone / Tablet**: Open `http://<YOUR_LOCAL_IP>:8505`
 
 ---
 
-## 🎯 Key Capabilities & Architecture
+## Key Capabilities & Architecture
 
-1. **Clean, Focused Shop Floor UX**: Streamlined input box and instant answer card with zero clutter, designed for fast lookups on mobile or tablet devices with session-based multi-turn memory (`thread_id`).
+1. **Multi-Turn Shop Floor Chat UI**: Clean, mobile-responsive conversational UI with starter questions, session-based follow-up memory (`thread_id`), and hands-free voice input.
 2. **LangGraph Corrective RAG Orchestrator**:
-   - Stateful `StateGraph` across `normalize_and_route` → `hybrid_retrieve` → `grade_documents` → conditional `rewrite_query` → `generate_answer` → `verify_grounding` (with `MemorySaver` checkpointer and `graph_path` execution tracing).
+   - Stateful `StateGraph` across `normalize_and_route` -> `hybrid_retrieve` -> `grade_documents` -> conditional `rewrite_query` -> `generate_answer` -> `verify_grounding` (with `MemorySaver` checkpointer and `graph_path` execution tracing).
 3. **Hybrid Vector DB Retrieval (ChromaDB + BM25)**:
    - Persists Gemini embeddings (`models/gemini-embedding-001`) in `./chroma_db/` with manifest caching and fuses dense semantic hits with LangChain `BM25Retriever` via Reciprocal Rank Fusion (RRF).
 4. **Revision-Aware Freshness Engine**:
    - Automatically detects superseding relationships (`QC-SOP-014 Rev 04` supersedes `Rev 03`), filters out superseded documents at the vector metadata layer by default, and flags historical references.
 5. **Zero-Hallucination Guardrail**:
    - Out-of-scope queries and ungrounded responses trigger a safe refusal: *"Not found in documents."*
-6. **Hands-Free Voice Input & LangChain LCEL Providers**:
+6. **LangChain LCEL Providers**:
    - Built-in microphone button (Web Speech API) and LangChain LCEL chains (`ChatGoogleGenerativeAI` with automatic fallback + `ChatOpenAI` support via `.env`).
 
 ---
 
-## 📋 Evaluation Questions & Copilot Answers
+## Evaluation Questions & Copilot Answers
 
-### Sample Questions from Assignment
+### Core Verification Questions
 | # | Question | Copilot Answer & Citation |
 |---|:---|:---|
 | **1** | *What is the recommended coolant concentration for the TX-200 CNC turning centre?* | **6 - 8 %** (Refractometer reading × 1.0 factor). Checked weekly by the machine Operator.<br>*(Source: `MNT-MAN-CNC-02 Rev 02`, Section 3 & 4, Page 1)* |
@@ -76,9 +76,9 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8505
 
 ---
 
-### Our 5 Custom Test Questions (Including Unanswerable Question)
+### Additional Test Questions (Including Out-of-Scope Guardrail)
 
-| # | Custom Test Question | Type | Copilot Answer & Citation |
+| # | Test Question | Type | Copilot Answer & Citation |
 |---|:---|:---|:---|
 | **1** | *Where should rejected incoming material be moved, and who keeps the key?* | **Revision Check (Rev 04 vs 03)** | Tagged with a **RED tag** and moved to **Quarantine Cage Q1, Stores Bay 3**. The cage is locked; the key is held by the **Shift QC Supervisor**. Supervisor informs SQE within 4 hours to raise SCAR. Form QF-07A.<br>*(Source: `QC-SOP-014 Rev 04`, Section 5 & 8, Page 2)* |
 | **2** | *What torque and tightening pattern should be used when re-mounting the chuck on the TX-200 CNC?* | **Mechanical PM** | Tighten mounting bolts in a **criss-cross sequence** to **110 Nm** using a calibrated torque wrench.<br>*(Source: `MNT-MAN-CNC-02 Rev 02`, Section 5, Page 1)* |
@@ -88,19 +88,19 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8505
 
 ---
 
-## 🧪 Automated Testing
+## Automated Testing
 
-The repository includes a comprehensive `pytest` test suite verifying all document extractions, entity matching, revision priority, and out-of-scope guardrails:
+The repository includes a `pytest` test suite verifying document extraction, ChromaDB indexing, LangGraph routing, multi-turn memory, revision priority, and out-of-scope guardrails:
 
 ```bash
 uv run pytest tests/ -v
 ```
 
-All 20 unit, LangGraph state-transition, and FastAPI integration tests pass.
+All 21 unit, LangGraph state-transition, and FastAPI integration tests pass.
 
 ---
 
-## 🐳 Docker Deployment (Bonus)
+## Docker & Render Deployment
 
 To run in a containerized environment:
 
@@ -110,12 +110,14 @@ docker-compose up --build
 ```
 Access at `http://localhost:8000`.
 
+For cloud deployment on **Render**, use the included `render.yaml` Blueprint (`uv sync --frozen --no-dev` + `$PORT` binding) and set `GEMINI_API_KEY` in the Render dashboard.
+
 ---
 
-## 📂 Project Structure
+## Project Structure
 
 ```
-biztel/
+shopfloor-copilot/
 ├── app/
 │   ├── __init__.py
 │   ├── main.py              # FastAPI endpoints (/api/query, /api/documents, /api/reindex, /health)
@@ -124,9 +126,9 @@ biztel/
 │   ├── llm.py               # LangChain LCEL chains (ChatGoogleGenerativeAI / ChatOpenAI)
 │   ├── static/
 │   │   ├── css/style.css    # Clean, high-contrast, responsive shop-floor styling
-│   │   └── js/app.js        # Minimal client logic, session thread_id, speech-to-text, citations
+│   │   └── js/app.js        # Multi-turn chat logic, session thread_id, speech-to-text, citations
 │   └── templates/
-│       └── index.html       # Clean entry box & answer UI
+│       └── index.html       # Multi-turn chat UI with starter prompts
 ├── data/                    # Plant SOPs and manuals (PDFs)
 │   ├── MNT-MAN-CNC-02_TX-200_Preventive_Maintenance.pdf
 │   ├── QC-SOP-014_Rev03_Incoming_Material_Inspection.pdf
@@ -138,11 +140,12 @@ biztel/
 │   └── test_api.py          # FastAPI endpoint integration tests
 ├── Dockerfile               # Production Docker container (uv-powered)
 ├── docker-compose.yml       # One-command compose setup
+├── render.yaml              # Render Blueprint deployment config
+├── run_server.bat           # Windows local launcher
 ├── pyproject.toml           # Project & uv dependency configuration
 ├── uv.lock                  # Locked reproducible dependency graph
 ├── .python-version          # Pinned Python 3.12 runtime
 ├── requirements.txt         # Pip-compatible dependency export
-├── THINKING.md              # Comprehensive strategic & technical write-up
+├── THINKING.md              # Strategic & technical architecture write-up
 └── README.md                # Project documentation & answer key
 ```
-
