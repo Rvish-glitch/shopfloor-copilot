@@ -1,6 +1,6 @@
 # ShopFloor Copilot
 
-An intelligent, grounded SOP and Maintenance Copilot designed for manufacturing supervisors and technicians at **Kaveri Precision Components Pvt. Ltd. (Hosur Plant)**.
+An intelligent, grounded SOP and Maintenance Copilot designed for manufacturing supervisors and technicians..
 
 Built with **FastAPI**, **LangGraph (Corrective RAG)**, **LangChain (LCEL)**, **ChromaDB + BM25 Hybrid Retrieval**, and an **Active-Revision Freshness Engine**.
 
